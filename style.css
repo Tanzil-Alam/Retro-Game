@@ -35,3 +35,7 @@ canvas {
   padding: 7px 12px;
   font-size: 12px;
 }
+.alert {
+  color: #f03a17;
+  font-weight: 700;
+}
