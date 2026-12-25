@@ -31,10 +31,10 @@ const DIRS = [
   { x: 1, y: 0 }
 ];
 const DEFS = [
-  { id: 'rafi', emoji: '😎', color: '#f03a17', c: 9, r: 6 },
-  { id: 'devon', emoji: '😈', color: '#7c2d12', c: 11, r: 6 },
-  { id: 'mina', emoji: '😄', color: '#15803d', c: 9, r: 7 },
-  { id: 'tomas', emoji: '🧐', color: '#1d4ed8', c: 11, r: 7 }
+  { id: 'rafi', name: 'RAFI: RUSH!', emoji: '😎', color: '#f03a17', c: 9, r: 6, first: 6, cd: 12, dur: 3 },
+  { id: 'devon', name: 'DEVON: PHASE!', emoji: '😈', color: '#7c2d12', c: 11, r: 6, first: 10, cd: 15, dur: 3 },
+  { id: 'mina', name: 'MINA: SWARM!', emoji: '😄', color: '#15803d', c: 9, r: 7, first: 14, cd: 18, dur: 4 },
+  { id: 'tomas', name: 'TOMAS: FREEZE!', emoji: '🧐', color: '#1d4ed8', c: 11, r: 7, first: 12, cd: 14, dur: 1 }
 ];
 
 const ctx = document.getElementById('game').getContext('2d');
@@ -45,6 +45,9 @@ let coins = [];
 let coinsLeft = 0;
 let chasers = [];
 let turbo = 0;
+let freeze = 0;
+let msg = '';
+let msgT = 0;
 let won = false;
 let lost = false;
 let held = [];
@@ -62,18 +65,31 @@ function resetGame() {
   player = { x: 10.5, y: 9.5, dir: { x: 1, y: 0 } };
   chasers = DEFS.map(d => ({
     ...d,
+    sc: d.c,
+    sr: d.r,
     col: d.c,
     row: d.r,
     nc: d.c,
     nr: d.r,
     x: d.c + 0.5,
     y: d.r + 0.5,
-    dir: { x: 0, y: -1 }
+    dir: { x: 0, y: -1 },
+    wait: d.first,
+    ab: 0,
+    eaten: false
   }));
   turbo = 0;
+  freeze = 0;
+  msg = '';
+  msgT = 0;
   won = false;
   lost = false;
   held = [];
+}
+
+function note(text, dur) {
+  msg = text;
+  msgT = dur;
 }
 
 function isWall(c, r) {
@@ -106,6 +122,14 @@ function nearest(x, y) {
   return best;
 }
 
+function snap(j) {
+  const t = nearest(j.x, j.y);
+  j.col = j.nc = t.c;
+  j.row = j.nr = t.r;
+  j.x = t.c + 0.5;
+  j.y = t.r + 0.5;
+}
+
 function bfs(tc, tr, cache) {
   const k = tc + ',' + tr;
   if (cache[k]) return cache[k];
@@ -126,8 +150,9 @@ function bfs(tc, tr, cache) {
   return (cache[k] = dist);
 }
 
-function targetFor(j, pc, pr) {
-  if (j.id === 'rafi') return { c: pc, r: pr };
+function targetFor(j, pc, pr, swarm) {
+  if (j.eaten) return { c: j.sc, r: j.sr };
+  if (swarm || j.id === 'rafi') return { c: pc, r: pr };
   if (j.id === 'devon') {
     return nearest(pc + player.dir.x * 3 + 0.5, pr + player.dir.y * 3 + 0.5);
   }
@@ -137,7 +162,7 @@ function targetFor(j, pc, pr) {
   return Math.hypot(pc - j.col, pr - j.row) < 4 ? { c: 1, r: 11 } : { c: pc, r: pr };
 }
 
-function pickNext(j, pc, pr, cache) {
+function pickNext(j, pc, pr, swarm, cache) {
   const opts = DIRS
     .map(d => ({ c: j.col + d.x, r: j.row + d.y, dir: d }))
     .filter(o => !isWall(o.c, o.r));
@@ -146,16 +171,21 @@ function pickNext(j, pc, pr, cache) {
     ? opts.filter(o => o.dir.x !== -j.dir.x || o.dir.y !== -j.dir.y)
     : opts;
   const list = free.length ? free : opts;
-  const t = targetFor(j, pc, pr);
+  const fleeing = turbo > 0 && !j.eaten;
+  const t = fleeing ? { c: pc, r: pr } : targetFor(j, pc, pr, swarm);
   const dm = bfs(t.c, t.r, cache);
-  const best = list.reduce((a, b) => (dm[b.r][b.c] < dm[a.r][a.c] ? b : a));
+  const best = list.reduce((a, b) =>
+    fleeing
+      ? (dm[b.r][b.c] > dm[a.r][a.c] ? b : a)
+      : (dm[b.r][b.c] < dm[a.r][a.c] ? b : a)
+  );
   j.nc = best.c;
   j.nr = best.r;
   j.dir = best.dir;
 }
 
 function updatePlayer(dt) {
-  if (won || lost || !held.length) return;
+  if (won || lost || freeze > 0 || !held.length) return;
   const move = 4.8 * dt;
   let moved = false;
 
@@ -197,6 +227,13 @@ function updatePlayer(dt) {
     coins[pr][pc] = ' ';
     coinsLeft--;
     turbo = 7;
+    for (const j of chasers) {
+      if (j.id === 'devon' && j.ab > 0) {
+        j.ab = 0;
+        snap(j);
+      }
+    }
+    note('TURBO! EAT CHASERS', 2);
   }
 
   if (coinsLeft <= 0) {
@@ -208,10 +245,43 @@ function updatePlayer(dt) {
 function updateChasers(dt) {
   const pc = Math.floor(player.x);
   const pr = Math.floor(player.y);
-  const speed = 2.9;
+  const base = 2.9;
   const cache = {};
+  const swarm = chasers[2].ab > 0 && turbo <= 0;
 
   for (const j of chasers) {
+    if (j.ab > 0) {
+      j.ab -= dt;
+      if (j.ab <= 0) {
+        j.ab = 0;
+        if (j.id === 'devon') snap(j);
+      }
+    } else if (turbo <= 0 && !j.eaten && (j.wait -= dt) <= 0) {
+      j.wait = j.cd;
+      j.ab = j.dur;
+      if (j.id === 'tomas') freeze = 1;
+      note(j.name, 2);
+    }
+
+    if (j.id === 'devon' && j.ab > 0 && turbo <= 0 && !j.eaten) {
+      const dx = player.x - j.x;
+      const dy = player.y - j.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.05) {
+        j.x += (dx / d) * Math.min(d, base * 0.9 * dt);
+        j.y += (dy / d) * Math.min(d, base * 0.9 * dt);
+      }
+      continue;
+    }
+
+    const speed = j.eaten
+      ? 6
+      : turbo > 0
+        ? base * 0.65
+        : j.id === 'rafi' && j.ab > 0
+          ? base * 1.5
+          : base;
+
     let left = speed * dt;
     while (left > 0) {
       const dx = j.nc + 0.5 - j.x;
@@ -223,7 +293,8 @@ function updateChasers(dt) {
         j.col = j.nc;
         j.row = j.nr;
         left -= d;
-        pickNext(j, pc, pr, cache);
+        if (j.eaten && j.col === j.sc && j.row === j.sr) j.eaten = false;
+        pickNext(j, pc, pr, swarm, cache);
         if (j.nc === j.col && j.nr === j.row) break;
       } else {
         j.x += (dx / d) * left;
@@ -231,8 +302,16 @@ function updateChasers(dt) {
         left = 0;
       }
     }
+  }
 
-    if (Math.hypot(player.x - j.x, player.y - j.y) < 0.6) {
+  for (const j of chasers) {
+    if (j.eaten || Math.hypot(player.x - j.x, player.y - j.y) >= 0.6) continue;
+    if (turbo > 0) {
+      j.eaten = true;
+      j.ab = 0;
+      snap(j);
+      note('GOT ' + j.id.toUpperCase() + '!', 1.2);
+    } else {
       lost = true;
       held = [];
       return;
@@ -270,24 +349,29 @@ function draw() {
     }
   }
 
-  ctx.fillStyle = turbo > 0 ? '#fff1ed' : '#f4f3ef';
-  ctx.strokeStyle = turbo > 0 ? '#f03a17' : '#141414';
-  ctx.lineWidth = turbo > 0 ? 2 : 1.5;
+  ctx.fillStyle = freeze > 0 ? '#e0f2fe' : turbo > 0 ? '#fff1ed' : '#f4f3ef';
+  ctx.strokeStyle = freeze > 0 ? '#1d4ed8' : turbo > 0 ? '#f03a17' : '#141414';
+  ctx.lineWidth = freeze > 0 || turbo > 0 ? 2 : 1.5;
   ctx.beginPath();
   ctx.arc(player.x * TILE, player.y * TILE, 13, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  ctx.fillText('👻', player.x * TILE, player.y * TILE + 1);
+  ctx.fillText(freeze > 0 ? '🥶' : '👻', player.x * TILE, player.y * TILE + 1);
 
+  const blink = turbo > 0 && turbo < 2 && Math.floor(turbo * 8) % 2 === 0;
   for (const j of chasers) {
     ctx.fillStyle = '#fff';
-    ctx.strokeStyle = j.color;
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = j.eaten
+      ? '#888'
+      : turbo > 0
+        ? (blink ? '#f03a17' : '#141414')
+        : j.color;
+    ctx.lineWidth = j.ab > 0 ? 3 : 2;
     ctx.beginPath();
     ctx.arc(j.x * TILE, j.y * TILE, 13, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillText(j.emoji, j.x * TILE, j.y * TILE + 1);
+    ctx.fillText(j.eaten ? '👀' : turbo > 0 ? '😱' : j.emoji, j.x * TILE, j.y * TILE + 1);
   }
 
   if (won) {
@@ -296,8 +380,14 @@ function draw() {
   } else if (lost) {
     statusEl.textContent = 'GAME OVER — press R to play again';
     statusEl.className = 'alert';
+  } else if (msgT > 0) {
+    statusEl.textContent = msg;
+    statusEl.className = 'alert';
   } else if (turbo > 0) {
     statusEl.textContent = 'TURBO ACTIVE';
+    statusEl.className = 'alert';
+  } else if (freeze > 0) {
+    statusEl.textContent = 'FROZEN';
     statusEl.className = 'alert';
   } else {
     statusEl.textContent = 'WASD / Arrow keys to move';
@@ -309,7 +399,9 @@ function loop(now) {
   const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
   last = now;
   if (!won && !lost) {
+    if (msgT > 0) msgT = Math.max(0, msgT - dt);
     if (turbo > 0) turbo = Math.max(0, turbo - dt);
+    if (freeze > 0) freeze = Math.max(0, freeze - dt);
     updatePlayer(dt);
     if (!won) updateChasers(dt);
   }
