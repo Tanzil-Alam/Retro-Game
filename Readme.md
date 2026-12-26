@@ -66,8 +66,11 @@ The hardest parts were getting the maze geometry and movement feel right:
 
 # Demo
 
+https://tanzil-alam.github.io/Retro-Game/
 
 # Image
+
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/41d36c78-051b-4c5f-96fa-04fd33cfd7e0" />
 
 
 # Thank you
