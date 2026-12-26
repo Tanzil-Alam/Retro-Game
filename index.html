@@ -8,11 +8,37 @@
 </head>
 <body>
   <div class="app">
-    <canvas id="game" width="672" height="416"></canvas>
-    <div class="bar">
-      <span id="status">Maze ready</span>
-      <span id="status">WASD / Arrow keys to move</span>
+    <div class="stage">
+      <canvas id="game" width="672" height="416"></canvas>
 
+      <div id="home" class="overlay">
+        <h1>CODE FREEZE</h1>
+        <p>Collect coins and grab 🚀 Turbo to eat the chasers.</p>
+        <table>
+          <tr><th>Chaser</th><th>Move</th></tr>
+          <tr><td>😎 Rafi</td><td>Rush: 1.5x speed for 3s</td></tr>
+          <tr><td>😈 Devon</td><td>Phase: walks through walls for 3s</td></tr>
+          <tr><td>😄 Mina</td><td>Swarm: all chase straight for 4s</td></tr>
+          <tr><td>🧐 Tomas</td><td>Freeze: freezes you for 1s</td></tr>
+        </table>
+        <button id="start" class="btn">START</button>
+      </div>
+
+      <div id="pause" class="overlay hidden">
+        <h1>PAUSED</h1>
+        <p>Press P to resume</p>
+        <button id="resume" class="btn">RESUME</button>
+      </div>
+
+      <div id="over" class="overlay hidden">
+        <h1 id="overTitle">GAME OVER</h1>
+        <button id="retry" class="btn">PLAY AGAIN</button>
+      </div>
+    </div>
+
+    <div class="bar">
+      <span id="status">WASD / Arrow keys to move</span>
+      <span id="sound">M: ON</span>
     </div>
   </div>
   <script src="script.js"></script>

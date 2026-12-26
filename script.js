@@ -36,10 +36,23 @@ const DEFS = [
   { id: 'mina', name: 'MINA: SWARM!', emoji: '😄', color: '#15803d', c: 9, r: 7, first: 14, cd: 18, dur: 4 },
   { id: 'tomas', name: 'TOMAS: FREEZE!', emoji: '🧐', color: '#1d4ed8', c: 11, r: 7, first: 12, cd: 14, dur: 1 }
 ];
+const MEL = [
+  440, 523, 659, 523, 494, 587, 784, 587,
+  440, 523, 659, 784, 698, 659, 587, 494,
+  523, 659, 784, 659, 587, 698, 880, 698,
+  659, 587, 523, 494, 440, 0, 330, 0
+];
+const BAS = [
+  110, 0, 165, 0, 98, 0, 147, 0,
+  110, 0, 165, 0, 87, 0, 98, 0,
+  131, 0, 196, 0, 147, 0, 220, 0,
+  110, 0, 98, 0, 110, 0, 82, 0
+];
 
 const ctx = document.getElementById('game').getContext('2d');
-const statusEl = document.getElementById('status');
+const el = id => document.getElementById(id);
 
+let state = 'home';
 let player = { x: 10.5, y: 9.5, dir: { x: 1, y: 0 } };
 let coins = [];
 let coinsLeft = 0;
@@ -48,43 +61,54 @@ let turbo = 0;
 let freeze = 0;
 let msg = '';
 let msgT = 0;
-let won = false;
-let lost = false;
 let held = [];
+let muted = false;
+let audio;
+let step = 0;
+let bgmT = 0;
 let last = 0;
 
-function resetGame() {
-  coinsLeft = 0;
-  coins = MAP.map(row => [...row].map(ch => {
-    if (ch === '.' || ch === 'o') {
-      coinsLeft++;
-      return ch;
-    }
-    return ' ';
-  }));
-  player = { x: 10.5, y: 9.5, dir: { x: 1, y: 0 } };
-  chasers = DEFS.map(d => ({
-    ...d,
-    sc: d.c,
-    sr: d.r,
-    col: d.c,
-    row: d.r,
-    nc: d.c,
-    nr: d.r,
-    x: d.c + 0.5,
-    y: d.r + 0.5,
-    dir: { x: 0, y: -1 },
-    wait: d.first,
-    ab: 0,
-    eaten: false
-  }));
-  turbo = 0;
-  freeze = 0;
-  msg = '';
-  msgT = 0;
-  won = false;
-  lost = false;
-  held = [];
+function unlockAudio() {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) {}
+}
+
+function tone(freq, dur, vol = 0.04, type = 'square') {
+  if (muted || !freq) return;
+  try {
+    unlockAudio();
+    const t = audio.currentTime;
+    const o = audio.createOscillator();
+    const g = audio.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g);
+    g.connect(audio.destination);
+    o.start(t);
+    o.stop(t + dur);
+  } catch (e) {}
+}
+
+function updateMusic(dt) {
+  if ((bgmT -= dt) > 0) return;
+  const fast = turbo > 0;
+  bgmT = fast ? 0.11 : 0.16;
+  const pitch = fast ? 1.12 : 1;
+  tone(MEL[step] * pitch, bgmT * 0.85, 0.02, 'square');
+  tone(BAS[step] * pitch, bgmT * 0.9, 0.018, 'sawtooth');
+  step = (step + 1) % MEL.length;
+}
+
+function setScreen(s) {
+  state = s;
+  el('home').classList.toggle('hidden', s !== 'home');
+  el('pause').classList.toggle('hidden', s !== 'pause');
+  el('over').classList.toggle('hidden', s !== 'over');
+  if (s !== 'play') held = [];
 }
 
 function note(text, dur) {
@@ -150,6 +174,41 @@ function bfs(tc, tr, cache) {
   return (cache[k] = dist);
 }
 
+function start() {
+  unlockAudio();
+  step = 0;
+  bgmT = 0;
+  coinsLeft = 0;
+  coins = MAP.map(row => [...row].map(ch => {
+    if (ch === '.' || ch === 'o') {
+      coinsLeft++;
+      return ch;
+    }
+    return ' ';
+  }));
+  player = { x: 10.5, y: 9.5, dir: { x: 1, y: 0 } };
+  chasers = DEFS.map(d => ({
+    ...d,
+    sc: d.c,
+    sr: d.r,
+    col: d.c,
+    row: d.r,
+    nc: d.c,
+    nr: d.r,
+    x: d.c + 0.5,
+    y: d.r + 0.5,
+    dir: { x: 0, y: -1 },
+    wait: d.first,
+    ab: 0,
+    eaten: false
+  }));
+  turbo = 0;
+  freeze = 0;
+  msg = '';
+  msgT = 0;
+  setScreen('play');
+}
+
 function targetFor(j, pc, pr, swarm) {
   if (j.eaten) return { c: j.sc, r: j.sr };
   if (swarm || j.id === 'rafi') return { c: pc, r: pr };
@@ -185,7 +244,7 @@ function pickNext(j, pc, pr, swarm, cache) {
 }
 
 function updatePlayer(dt) {
-  if (won || lost || freeze > 0 || !held.length) return;
+  if (freeze > 0 || !held.length) return;
   const move = 4.8 * dt;
   let moved = false;
 
@@ -223,6 +282,7 @@ function updatePlayer(dt) {
   if (cell === '.') {
     coins[pr][pc] = ' ';
     coinsLeft--;
+    tone(620, 0.04, 0.035);
   } else if (cell === 'o') {
     coins[pr][pc] = ' ';
     coinsLeft--;
@@ -234,11 +294,13 @@ function updatePlayer(dt) {
       }
     }
     note('TURBO! EAT CHASERS', 2);
+    tone(440, 0.14, 0.05);
   }
 
   if (coinsLeft <= 0) {
-    won = true;
-    held = [];
+    el('overTitle').textContent = 'YOU WIN';
+    tone(880, 0.25, 0.05);
+    setScreen('over');
   }
 }
 
@@ -261,6 +323,7 @@ function updateChasers(dt) {
       j.ab = j.dur;
       if (j.id === 'tomas') freeze = 1;
       note(j.name, 2);
+      tone(260, 0.1, 0.04);
     }
 
     if (j.id === 'devon' && j.ab > 0 && turbo <= 0 && !j.eaten) {
@@ -311,9 +374,11 @@ function updateChasers(dt) {
       j.ab = 0;
       snap(j);
       note('GOT ' + j.id.toUpperCase() + '!', 1.2);
+      tone(720, 0.14, 0.05);
     } else {
-      lost = true;
-      held = [];
+      el('overTitle').textContent = 'GAME OVER';
+      tone(150, 0.3, 0.06);
+      setScreen('over');
       return;
     }
   }
@@ -374,36 +439,33 @@ function draw() {
     ctx.fillText(j.eaten ? '👀' : turbo > 0 ? '😱' : j.emoji, j.x * TILE, j.y * TILE + 1);
   }
 
-  if (won) {
-    statusEl.textContent = 'YOU WIN — press R to play again';
-    statusEl.className = 'alert';
-  } else if (lost) {
-    statusEl.textContent = 'GAME OVER — press R to play again';
-    statusEl.className = 'alert';
-  } else if (msgT > 0) {
-    statusEl.textContent = msg;
-    statusEl.className = 'alert';
+  const status = el('status');
+  if (msgT > 0) {
+    status.textContent = msg;
+    status.className = 'alert';
   } else if (turbo > 0) {
-    statusEl.textContent = 'TURBO ACTIVE';
-    statusEl.className = 'alert';
+    status.textContent = 'TURBO ACTIVE';
+    status.className = 'alert';
   } else if (freeze > 0) {
-    statusEl.textContent = 'FROZEN';
-    statusEl.className = 'alert';
+    status.textContent = 'FROZEN';
+    status.className = 'alert';
   } else {
-    statusEl.textContent = 'WASD / Arrow keys to move';
-    statusEl.className = '';
+    status.textContent = 'WASD / Arrow keys to move';
+    status.className = '';
   }
+  el('sound').textContent = muted ? 'M: OFF' : 'M: ON';
 }
 
 function loop(now) {
   const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
   last = now;
-  if (!won && !lost) {
+  if (state === 'play') {
     if (msgT > 0) msgT = Math.max(0, msgT - dt);
     if (turbo > 0) turbo = Math.max(0, turbo - dt);
     if (freeze > 0) freeze = Math.max(0, freeze - dt);
+    updateMusic(dt);
     updatePlayer(dt);
-    if (!won) updateChasers(dt);
+    if (state === 'play') updateChasers(dt);
   }
   draw();
   requestAnimationFrame(loop);
@@ -413,9 +475,18 @@ window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k in KEYS) {
     e.preventDefault();
-    if (!won && !lost && !held.includes(k)) held.push(k);
-  } else if (k === 'r') {
-    resetGame();
+    if (!held.includes(k)) held.push(k);
+  } else if (k === 'm') {
+    muted = !muted;
+  } else if (k === 'escape') {
+    setScreen('home');
+  } else if (k === 'p' && (state === 'play' || state === 'pause')) {
+    setScreen(state === 'play' ? 'pause' : 'play');
+  } else if (k === 'r' && state !== 'home') {
+    start();
+  } else if ((k === 'enter' || k === ' ') && (state === 'home' || state === 'over')) {
+    e.preventDefault();
+    start();
   }
 });
 
@@ -428,5 +499,7 @@ window.addEventListener('blur', () => {
   held = [];
 });
 
-resetGame();
+el('start').onclick = el('retry').onclick = start;
+el('resume').onclick = () => setScreen('play');
+
 requestAnimationFrame(loop);
